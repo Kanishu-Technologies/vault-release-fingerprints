@@ -1,0 +1,47 @@
+# The independent watcher (README.md, "The watcher"). Runs on GitHub's machines, outside Kanishu's servers, every hour,
+# after every push to main, and when started by hand. It downloads what vault.kanishu.com serves, compares it with the
+# published record (current.json) and the DNS record, and opens an issue in this repository for each kind of finding
+# (closed again by the first clear run). An alarm, or a notice left open longer than NOTICE_HOURS, fails the run, and
+# GitHub emails a failed run to whoever last changed this schedule.
+#
+# No third-party actions and no secrets: the record is fetched with git, the check is verify.py (standard library only),
+# and the only write is to this repository's issues.
+name: Watch Vault's served code
+
+on:
+  schedule:
+    - cron: '23 * * * *'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Fetch the record (this commit, with git)
+        run: |
+          git init -q record
+          git -C record fetch -q --depth 1 "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
+          git -C record checkout -q FETCH_HEAD
+
+      - name: Check verify.py on its planted cases
+        working-directory: record
+        run: python3 verify.py --selftest
+
+      - name: Compare vault.kanishu.com and the DNS record with the published record
+        working-directory: record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NOTICE_HOURS: '12'
+        run: python3 verify.py --watch
